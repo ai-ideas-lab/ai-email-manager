@@ -179,6 +179,8 @@ export const deleteActionItem = async (req: Request, res: Response) => {
   }
 };
 
+import { extractActionItemsFromEmail } from '../services/aiService';
+
 export const extractActionItems = async (req: Request, res: Response) => {
   try {
     const { emailId } = req.body;
@@ -199,28 +201,19 @@ export const extractActionItems = async (req: Request, res: Response) => {
       return res.status(404).json({ error: '邮件未找到' });
     }
 
-    // 这里应该调用AI服务来提取行动项
-    // 为了演示，返回模拟数据
-    const actionItems = [
-      {
-        title: '回复客户邮件',
-        description: '讨论项目细节和时间安排',
-        priority: 'HIGH' as const,
-        dueDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000) // 2天后
-      },
-      {
-        title: '准备会议材料',
-        description: '整理项目进度报告',
-        priority: 'MEDIUM' as const,
-        dueDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000) // 5天后
-      }
-    ];
+    // 使用AI服务提取行动项
+    const aiActionItems = await extractActionItemsFromEmail(email);
 
+    // 将AI提取的行动项保存到数据库
     const createdItems = await Promise.all(
-      actionItems.map(item => 
+      aiActionItems.map(item => 
         prisma.actionItem.create({
           data: {
-            ...item,
+            title: item.title,
+            description: item.description || '',
+            dueDate: item.dueDate,
+            priority: item.priority,
+            status: 'PENDING',
             emailId,
             userId
           }
@@ -231,7 +224,11 @@ export const extractActionItems = async (req: Request, res: Response) => {
     res.json({
       success: true,
       actionItems: createdItems,
-      extractedCount: createdItems.length
+      extractedCount: createdItems.length,
+      aiAnalysis: {
+        totalFound: aiActionItems.length,
+        confidence: aiActionItems.reduce((sum, item) => sum + item.confidence, 0) / aiActionItems.length || 0
+      }
     });
   } catch (error) {
     console.error('提取行动项失败:', error);

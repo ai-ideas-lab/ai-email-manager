@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getEmails, syncEmails, categorizeEmail, deleteEmail } from '../controllers/emailController';
+import { getEmails, syncEmails, categorizeEmail, deleteEmail, analyzeEmailContent } from '../controllers/emailController';
 import { authenticate } from '../middleware/auth';
 
 const router = Router();
@@ -18,5 +18,8 @@ router.post('/categorize', categorizeEmail);
 
 // 删除邮件
 router.delete('/:id', deleteEmail);
+
+// 分析邮件内容（AI）
+router.get('/:id/analyze', analyzeEmailContent);
 
 export default router;

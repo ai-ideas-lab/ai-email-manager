@@ -52,30 +52,85 @@ export const getEmails = async (req: Request, res: Response) => {
   }
 };
 
+import { EmailSyncService, createEmailSyncConfig, validateEmailConfig } from '../services/emailSyncService';
+
 export const syncEmails = async (req: Request, res: Response) => {
   try {
+    const { folder = 'INBOX' } = req.body;
     const userId = req.user?.id;
 
     if (!userId) {
       return res.status(401).json({ error: '用户未认证' });
     }
 
-    // 这里应该实现IMAP邮件同步逻辑
-    // 为了演示，返回模拟数据
-    res.json({
-      success: true,
-      message: '邮件同步功能开发中',
-      syncedCount: 0
+    // 从用户配置获取邮箱设置
+    const userConfig = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true }
     });
+
+    if (!userConfig) {
+      return res.status(404).json({ error: '用户未找到' });
+    }
+
+    // 这里应该从用户配置获取实际的邮箱设置
+    // 为了演示，使用默认配置
+    const emailConfig = {
+      email: userConfig.email,
+      imap_host: 'imap.gmail.com',
+      imap_port: 993,
+      imap_secure: true,
+      password: process.env.IMAP_PASSWORD // 应该从安全存储获取
+    };
+
+    // 验证配置
+    const validation = validateEmailConfig(createEmailSyncConfig(emailConfig));
+    if (!validation.valid) {
+      return res.status(400).json({ 
+        success: false, 
+        error: '邮箱配置无效',
+        errors: validation.errors 
+      });
+    }
+
+    // 创建同步服务
+    const syncService = new EmailSyncService(createEmailSyncConfig(emailConfig));
+
+    try {
+      // 执行同步
+      const result = await syncService.syncEmails(userId, folder);
+
+      res.json({
+        success: true,
+        message: '邮件同步完成',
+        syncedCount: result.syncedCount,
+        errorCount: result.errorCount,
+        newEmails: result.newEmails,
+        errors: result.errors
+      });
+
+    } catch (syncError) {
+      console.error('邮件同步失败:', syncError);
+      res.status(500).json({ 
+        success: false, 
+        error: '邮件同步失败',
+        details: syncError.message 
+      });
+    } finally {
+      syncService.disconnect();
+    }
+
   } catch (error) {
     console.error('邮件同步失败:', error);
     res.status(500).json({ error: '邮件同步失败' });
   }
 };
 
+import { categorizeEmail } from '../services/aiService';
+
 export const categorizeEmail = async (req: Request, res: Response) => {
   try {
-    const { emailId, categoryId } = req.body;
+    const { emailId, forceAi = false } = req.body;
     const userId = req.user?.id;
 
     if (!userId) {
@@ -86,6 +141,9 @@ export const categorizeEmail = async (req: Request, res: Response) => {
       where: {
         id: emailId,
         userId
+      },
+      include: {
+        category: true
       }
     });
 
@@ -93,23 +151,75 @@ export const categorizeEmail = async (req: Request, res: Response) => {
       return res.status(404).json({ error: '邮件未找到' });
     }
 
-    const updatedEmail = await prisma.email.update({
-      where: { id: emailId },
-      data: { categoryId },
-      include: {
-        category: true
+    let category = email.category;
+
+    // 如果没有分类或强制AI分类，使用AI分类
+    if (!category || forceAi) {
+      const userCategories = await prisma.emailCategory.findMany({
+        where: { userId }
+      });
+
+      if (userCategories.length > 0) {
+        const categoryName = await categorizeEmail(email, userCategories.map(cat => cat.name));
+        category = userCategories.find(cat => cat.name === categoryName);
+        
+        if (category) {
+          await prisma.email.update({
+            where: { id: emailId },
+            data: { categoryId: category.id }
+          });
+        }
+      } else {
+        // 如果用户没有自定义分类，创建默认分类
+        const defaultCategory = await prisma.emailCategory.findFirst({
+          where: { 
+            userId,
+            name: '未分类' 
+          }
+        });
+
+        if (!defaultCategory) {
+          const newCategory = await prisma.emailCategory.create({
+            data: {
+              name: '未分类',
+              description: '默认分类',
+              userId
+            }
+          });
+          
+          await prisma.email.update({
+            where: { id: emailId },
+            data: { categoryId: newCategory.id }
+          });
+          
+          category = newCategory;
+        } else {
+          await prisma.email.update({
+            where: { id: emailId },
+            data: { categoryId: defaultCategory.id }
+          });
+          
+          category = defaultCategory;
+        }
       }
-    });
+    }
 
     res.json({
       success: true,
-      email: updatedEmail
+      email: {
+        ...email,
+        category
+      },
+      categorized: true,
+      method: category?.name === '未分类' && !forceAi ? 'default' : 'ai'
     });
   } catch (error) {
     console.error('邮件分类失败:', error);
     res.status(500).json({ error: '邮件分类失败' });
   }
 };
+
+import { analyzeEmail } from '../services/aiService';
 
 export const deleteEmail = async (req: Request, res: Response) => {
   try {
@@ -142,5 +252,39 @@ export const deleteEmail = async (req: Request, res: Response) => {
   } catch (error) {
     console.error('删除邮件失败:', error);
     res.status(500).json({ error: '删除邮件失败' });
+  }
+};
+
+export const analyzeEmailContent = async (req: Request, res: Response) => {
+  try {
+    const { emailId } = req.params;
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({ error: '用户未认证' });
+    }
+
+    const email = await prisma.email.findFirst({
+      where: {
+        id: emailId,
+        userId
+      }
+    });
+
+    if (!email) {
+      return res.status(404).json({ error: '邮件未找到' });
+    }
+
+    // 使用AI分析邮件
+    const analysis = await analyzeEmail(email);
+
+    res.json({
+      success: true,
+      analysis,
+      emailId
+    });
+  } catch (error) {
+    console.error('邮件分析失败:', error);
+    res.status(500).json({ error: '邮件分析失败' });
   }
 };
