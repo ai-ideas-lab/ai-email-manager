@@ -1,0 +1,22 @@
+import { Router } from 'express';
+import { getEmails, syncEmails, categorizeEmail, deleteEmail } from '../controllers/emailController';
+import { authenticate } from '../middleware/auth';
+
+const router = Router();
+
+// 所有路由都需要认证
+router.use(authenticate);
+
+// 获取邮件列表
+router.get('/', getEmails);
+
+// 同步邮件
+router.post('/sync', syncEmails);
+
+// 分类邮件
+router.post('/categorize', categorizeEmail);
+
+// 删除邮件
+router.delete('/:id', deleteEmail);
+
+export default router;

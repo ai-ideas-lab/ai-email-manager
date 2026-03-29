@@ -1,0 +1,101 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  password  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  emails     Email[]
+  categories EmailCategory[]
+  actionItems ActionItem[]
+  
+  @@map("users")
+}
+
+model Email {
+  id              String   @id @default(cuid())
+  messageId       String   @unique
+  subject         String
+  from            String
+  to              String[]
+  cc              String[]
+  bcc             String[]
+  body            String?
+  htmlBody        String?
+  attachments      Json?
+  size            Int?
+  date            DateTime
+  flags           Json?
+  labels          Json?
+  category        EmailCategory?
+  actionItems     ActionItem[]
+  
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@map("emails")
+}
+
+model EmailCategory {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  color       String?
+  count       Int      @default(0)
+  
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  emails      Email[]
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@unique([userId, name])
+  @@map("email_categories")
+}
+
+model ActionItem {
+  id            String   @id @default(cuid())
+  title         String
+  description   String?
+  dueDate       DateTime?
+  priority      Priority @default(MEDIUM)
+  status        Status   @default(PENDING)
+  emailId       String
+  email         Email    @relation(fields: [emailId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@map("action_items")
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum Status {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
