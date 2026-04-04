@@ -119,7 +119,7 @@ export class EmailSyncService {
                   processed++;
                   processNext();
                 })
-                .catch (error) => {
+                .catch((error) => {
                   result.errorCount++;
                   result.errors.push(`处理邮件UID ${uid} 失败: ${error.message}`);
                   processed++;
